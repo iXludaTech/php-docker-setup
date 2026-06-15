@@ -1,0 +1,102 @@
+services:
+  application:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: php-docker-setup:latest
+    container_name: php-app
+    environment:
+      - DB_HOST=${DB_HOST:-application_db}
+      - DB_PORT=${DB_PORT:-3306}
+      - DB_DATABASE=${DB_DATABASE:-my_db}
+      - DB_USERNAME=${DB_USERNAME:-user1}
+      - DB_PASSWORD=${DB_PASSWORD:-password}
+      - REDIS_HOST=${REDIS_HOST:-application_cache}
+      - REDIS_PORT=${REDIS_PORT:-6379}
+      - XDEBUG_MODE=${XDEBUG_MODE:-off}
+      - APP_ENV=${APP_ENV:-local}
+      - APP_DEBUG=${APP_DEBUG:-true}
+    networks:
+      - application_net
+    volumes:
+      - ./application:/var/www/html
+    ports:
+      - "${APP_PORT:-80}:80"
+    working_dir: /var/www/html
+    depends_on:
+      application_db:
+        condition: service_healthy
+      application_cache:
+        condition: service_started
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+
+  application_db:
+    image: mysql:8.0
+    container_name: php-db
+    environment:
+      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:-password}
+      MYSQL_DATABASE: ${DB_DATABASE:-my_db}
+      MYSQL_USER: ${DB_USERNAME:-user1}
+      MYSQL_PASSWORD: ${DB_PASSWORD:-password}
+    ports:
+      - "${DB_EXTERNAL_PORT:-33069}:3306"
+    networks:
+      - application_net
+    volumes:
+      - applicationdbdata:/var/lib/mysql
+      - ./docker/mysql-init:/docker-entrypoint-initdb.d
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-p${DB_ROOT_PASSWORD:-password}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  application_cache:
+    image: redis:7-alpine
+    container_name: php-cache
+    networks:
+      - application_net
+    volumes:
+      - applicationcachedata:/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  adminer:
+    image: adminer:latest
+    container_name: php-adminer
+    networks:
+      - application_net
+    depends_on:
+      application_db:
+        condition: service_healthy
+    environment:
+      ADMINER_DEFAULT_DB_DRIVER: mysql
+      ADMINER_DEFAULT_DB_HOST: application_db
+      ADMINER_DEFAULT_DB_NAME: ${DB_DATABASE:-my_db}
+      ADMINER_DESIGN: nette
+      ADMINER_PLUGINS: tables-filter tinymce
+    ports:
+      - "${ADMINER_PORT:-8080}:8080"
+    restart: unless-stopped
+
+networks:
+  application_net:
+    driver: bridge
+
+volumes:
+  applicationdbdata:
+    driver: local
+  applicationcachedata:
+    driver: local
